@@ -2,12 +2,14 @@ import nodemailer from "nodemailer";
 import { env } from "./env";
 
 /**
- * Transactional email via SMTP (Gmail with an App Password in production).
+ * Transactional email via SMTP (Brevo SMTP relay in production, sending as
+ * no-reply@yugenbd.com from the DKIM-authenticated domain).
  * When SMTP credentials are not configured — typical local dev — the email is
  * logged to the console instead of sent, so flows stay testable end-to-end.
  *
  * Deliverability notes (why these emails are written the way they are):
- * - From MUST be the authenticated Gmail account (alignment → SPF/DKIM pass).
+ * - From MUST be on the domain authenticated in Brevo (alignment → DKIM pass).
+ * - From is a send-only address, so Reply-To points at a real inbox.
  * - The raw URL is shown under the button — hidden-destination buttons are a
  *   phishing heuristic.
  * - A personal greeting + plain transactional wording scores better than
@@ -43,12 +45,13 @@ if (!transporter) {
         `[mailer] SMTP verify FAILED for ${env.SMTP_USER}: ${err?.message ?? err}. ` +
           "Common causes: VPS blocks outbound port " +
           env.SMTP_PORT +
-          ", wrong Gmail App Password, or 2FA not enabled."
+          " (try 2525), wrong SMTP login/key, or the Brevo account is not yet activated."
       )
   );
 }
 
 const from = () => env.SMTP_FROM ?? `"YugenBD" <${env.SMTP_USER}>`;
+const replyTo = env.SMTP_REPLY_TO ?? env.ORDER_NOTIFICATION_EMAIL;
 
 /** Send + log the real outcome. Never lets a send failure crash the caller. */
 async function send(opts: {
@@ -70,7 +73,7 @@ async function send(opts: {
     const info = await transporter.sendMail({
       from: from(),
       to: opts.to,
-      replyTo: env.SMTP_USER,
+      replyTo: replyTo,
       subject: opts.subject,
       text: opts.text,
       html: opts.html,

@@ -23,16 +23,20 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:3000,http://localhost:3001"),
   // Storefront base URL used in emails (password-reset links).
   FRONTEND_URL: z.string().default("http://localhost:3000"),
-  // SMTP for transactional email (Gmail: use an App Password). When SMTP_USER
-  // or SMTP_PASS is missing, emails are logged to the console instead of sent
-  // (dev convenience) — production must configure both.
-  SMTP_HOST: z.string().default("smtp.gmail.com"),
-  SMTP_PORT: z.coerce.number().default(465),
+  // SMTP for transactional email (Brevo SMTP relay in production). When
+  // SMTP_USER or SMTP_PASS is missing, emails are logged to the console instead
+  // of sent (dev convenience) — production must configure both.
+  SMTP_HOST: z.string().default("smtp-relay.brevo.com"),
+  SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
+  // Where customer replies go. SMTP_FROM is a send-only no-reply address with
+  // no mailbox, so replies are routed to a real inbox. Falls back to
+  // ORDER_NOTIFICATION_EMAIL.
+  SMTP_REPLY_TO: z.string().email().optional(),
   // Inbox that receives a notification for every customer order. Defaults to
-  // the shop's own Gmail — the same account SMTP authenticates as.
+  // the shop's own Gmail.
   ORDER_NOTIFICATION_EMAIL: z.string().email().default("bdyugen@gmail.com"),
   ADMIN1_NAME: z.string().default("Faysal"),
   ADMIN1_EMAIL: z.string().email().default("faysal.ahamed.tarek1@gmail.com"),
