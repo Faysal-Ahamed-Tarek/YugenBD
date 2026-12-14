@@ -20,6 +20,22 @@ const CONTENT_WIDTH = RIGHT - LEFT;
 const COL_GAP = 30;
 const COL_WIDTH = (RIGHT - LEFT - COL_GAP) / 2;
 const RIGHT_COL_X = LEFT + COL_WIDTH + COL_GAP;
+// A4 is 842pt tall; content must stay above the bottom margin. Anything drawn
+// below this makes pdfkit add a page for *every* text() call, which is how a
+// long order used to explode into a dozen near-empty pages.
+const PAGE_TOP = 50;
+const PAGE_BOTTOM = 842 - 50;
+
+/**
+ * Starts a new page when `needed` points won't fit below `y`. Returns the y to
+ * draw at (unchanged, or the top of the fresh page).
+ */
+function ensureSpace(doc: PDFKit.PDFDocument, y: number, needed: number) {
+  if (y + needed <= PAGE_BOTTOM) return y;
+  doc.addPage();
+  doc.y = PAGE_TOP;
+  return PAGE_TOP;
+}
 
 // Assets live in backend/assets — resolved from the process cwd (which is the
 // backend/ dir both in dev via tsx and in prod via `node dist/server.js`).
@@ -217,14 +233,20 @@ function drawItemsTable(
   ];
   const [productCol, qtyCol, regularCol, offerCol, totalCol] = columns;
 
-  // Header row — brand background, white text.
+  // Header row — brand background, white text. Repeated atop each page the
+  // table continues onto.
   const headerHeight = 26;
-  doc.rect(LEFT, top, CONTENT_WIDTH, headerHeight).fill(PRIMARY);
-  doc.fillColor(WHITE).font(BOLD).fontSize(9.5);
-  columns.forEach((col) => {
-    doc.text(col.label, col.x, top + 8.5, { width: col.width, align: col.align, lineBreak: false });
-  });
+  const drawHeader = (headerTop: number) => {
+    doc.rect(LEFT, headerTop, CONTENT_WIDTH, headerHeight).fill(PRIMARY);
+    doc.fillColor(WHITE).font(BOLD).fontSize(9.5);
+    columns.forEach((col) => {
+      doc.text(col.label, col.x, headerTop + 8.5, { width: col.width, align: col.align, lineBreak: false });
+    });
+  };
+  drawHeader(top);
 
+  // Top of the table segment on the current page (for its outer frame).
+  let segmentTop = top;
   let y = top + headerHeight;
 
   order.items.forEach((item, rowIndex) => {
@@ -236,6 +258,16 @@ function drawItemsTable(
     const titleWidth = productCol.x + productCol.width - TITLE_X;
     const titleHeight = doc.heightOfString(label, { width: titleWidth });
     const rowHeight = Math.max(titleHeight, THUMB) + PAD * 2;
+
+    // Row won't fit: close this page's frame, continue on a new page.
+    if (y + rowHeight > PAGE_BOTTOM) {
+      doc.rect(LEFT, segmentTop, CONTENT_WIDTH, y - segmentTop).strokeColor(BORDER).stroke();
+      doc.addPage();
+      segmentTop = PAGE_TOP;
+      drawHeader(segmentTop);
+      y = segmentTop + headerHeight;
+      doc.font(BODY).fontSize(10);
+    }
     // Single-line cells are vertically centred in the row.
     const textY = y + (rowHeight - doc.currentLineHeight()) / 2;
 
@@ -266,17 +298,18 @@ function drawItemsTable(
   });
 
   // Outer frame drawn last so it sits on top of the row fills.
-  doc.rect(LEFT, top, CONTENT_WIDTH, y - top).strokeColor(BORDER).stroke();
+  doc.rect(LEFT, segmentTop, CONTENT_WIDTH, y - segmentTop).strokeColor(BORDER).stroke();
   doc.y = y;
 
   // Savings note under the table, only when something was on offer.
   const saved = offerSavings(order);
   if (saved > 0) {
+    const noteY = ensureSpace(doc, y + 6, 14);
     doc
       .font(BODY)
       .fontSize(9)
       .fillColor(PRIMARY)
-      .text(`You saved ${taka(saved)} with offer prices on this order.`, LEFT, y + 6, {
+      .text(`You saved ${taka(saved)} with offer prices on this order.`, LEFT, noteY, {
         width: CONTENT_WIDTH,
         align: "right",
       });
@@ -364,6 +397,8 @@ export async function streamOrderPdf(order: Order, stream: NodeJS.WritableStream
   }
 
   // ---- Items ----
+  // Keep the heading with the table header and at least one row.
+  y = ensureSpace(doc, y, 110);
   doc.fillColor(INK).fontSize(13).font(BOLD).text("Items", LEFT, y);
   drawItemsTable(doc, order, doc.y + 8, images);
   doc.moveDown(1);
@@ -371,6 +406,8 @@ export async function streamOrderPdf(order: Order, stream: NodeJS.WritableStream
   // ---- Totals (right aligned) ----
   const labelX = 360;
   const valueX = 480;
+  // Keep the whole totals block on one page (at most 5 rows of ~22pt).
+  doc.y = ensureSpace(doc, doc.y, 5 * 22);
   const totalsRow = (label: string, value: string, bold = false) => {
     const rowY = doc.y;
     doc.fontSize(10).font(bold ? BOLD : BODY).fillColor(bold ? INK : MUTED);
@@ -400,6 +437,9 @@ export async function streamOrderPdf(order: Order, stream: NodeJS.WritableStream
 
   // ---- Closing note (bottom) ----
   doc.moveDown(2.5);
+  doc.fontSize(9).font(BODY);
+  const noteHeight = doc.heightOfString(CLOSING_NOTE, { width: CONTENT_WIDTH, lineGap: 2 });
+  doc.y = ensureSpace(doc, doc.y, noteHeight + 20);
   doc.moveTo(LEFT, doc.y).lineTo(RIGHT, doc.y).strokeColor(BORDER).stroke();
   doc.moveDown(1);
   doc
